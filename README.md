@@ -24,6 +24,7 @@ The repository contains one Next.js application with three surfaces: a public, b
 - [Environment Variables](#environment-variables)
 - [Available Scripts](#available-scripts)
 - [External Services](#external-services)
+- [Contributing](#contributing)
 - [Documentation](#documentation)
 - [Known Limitations](#known-limitations)
 
@@ -455,6 +456,10 @@ Copy `.env.example` to `.env.local`. Never commit real values.
 | Google Fonts | Federo, Source Serif 4, and Geist, self-hosted through `next/font`. |
 
 No CRM, payment, messaging, calendar, or e-signature integration is connected.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, repository structure, branch and commit conventions, required checks, and the pull request process. Report security vulnerabilities privately through GitHub's Security tab, not in public issues.
 
 ## Documentation
 
