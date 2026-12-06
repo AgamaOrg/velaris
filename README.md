@@ -24,6 +24,8 @@ The repository contains one Next.js application with three surfaces: a public, b
 - [Environment Variables](#environment-variables)
 - [Available Scripts](#available-scripts)
 - [External Services](#external-services)
+- [Contributing](#contributing)
+- [Deployment and Operations](#deployment-and-operations)
 - [Documentation](#documentation)
 - [Known Limitations](#known-limitations)
 
@@ -418,7 +420,7 @@ Copy `.env.example` to `.env.local`. Never commit real values.
 | `DATABASE_URL` | Pooled Postgres connection for Payload. |
 | `DATABASE_URL_UNPOOLED` | Direct connection for migrations. |
 | `PAYLOAD_SECRET` | Payload session and token secret. |
-| `NEXT_PUBLIC_SERVER_URL` | Public server URL. |
+| `NEXT_PUBLIC_SITE_URL` | Canonical and Open Graph URL. |
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL. |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Supabase publishable key. |
 | `BLOB_READ_WRITE_TOKEN` | Vercel Blob token for public media. |
@@ -455,6 +457,21 @@ Copy `.env.example` to `.env.local`. Never commit real values.
 | Google Fonts | Federo, Source Serif 4, and Geist, self-hosted through `next/font`. |
 
 No CRM, payment, messaging, calendar, or e-signature integration is connected.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, repository structure, branch and commit conventions, required checks, and the pull request process. Report security vulnerabilities privately through GitHub's Security tab, not in public issues.
+
+## Deployment and Operations
+
+The app deploys to **Vercel** as one Next.js application in `sin1`, with **Supabase** for Postgres, row-level security, and staff auth; **Vercel Blob** for media; **Resend** for Payload email; and **Vercel Cron** calling `/api/cron/jobs` daily. Branches get preview deployments; the production branch (conventionally `main`) is released from `dev`.
+
+- Build and verify: `npm run lint`, `npm run typecheck`, `npm run build`.
+- Health check: `GET /api/health` returns the deployed commit.
+- Apply `supabase/migrations/` manually before deploying schema-dependent code.
+- No staging environment, CI pipeline, monitoring, or backup drill exists yet.
+
+See [DEPLOYMENT.md](DEPLOYMENT.md) for the architecture diagram, environment variables, migration order, release and rollback steps, logs, cron maintenance, credential handling, and known operational gaps.
 
 ## Documentation
 
