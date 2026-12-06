@@ -17,6 +17,7 @@ The repository contains one Next.js application with three surfaces: a public, b
   - [API Routes](#api-routes)
 - [Project Status](#project-status)
 - [User Roles and Permissions](#user-roles-and-permissions)
+- [User Flows and Workflows](#user-flows-and-workflows)
 - [Technology Stack](#technology-stack)
 - [Architecture](#architecture)
 - [Getting Started](#getting-started)
@@ -144,6 +145,199 @@ The full phase-by-phase plan is in [ROADMAP.md](.planning/ROADMAP.md).
 | Compliance | KYC and audit responsibilities. |
 
 Payload access rules currently limit user creation and deletion to admins, allow users to read and update their own record, and allow public reads of published pages only. These roles do not yet map to the Supabase-authenticated staff workspace.
+
+## User Flows and Workflows
+
+### Roles and Entry Points
+
+| Role | Entry point | Access |
+|---|---|---|
+| Public visitor | `/` or `/fil` | All public pages and the enquiry form; no account. |
+| Staff member | `/velaris/login` | Analytics dashboard and operations board after Supabase sign-in. |
+| Payload user | `/payload/login` | Payload CMS after Payload sign-in; scope depends on the role on the user record. |
+| Sales console user | `/ops` | Not implemented. The route is a placeholder behind a coarse cookie redirect. |
+
+### Authentication
+
+**Public site.** There is no sign-up, login, logout, or password recovery. Visitors browse anonymously.
+
+**Staff workspace (`/velaris`).**
+
+1. A `GET` or `HEAD` request to `/velaris` without a Supabase session is redirected to `/velaris/login` by `proxy.ts`. The page also checks `getUser()` on the server.
+2. The login form posts email and password to a server action that calls `supabase.auth.signInWithPassword`.
+3. On success the browser is redirected to `/velaris`. On failure it returns to `/velaris/login?error=invalid_credentials` and shows a generic message: “We couldn’t sign you in. Check your details and try again.”
+4. **Sign out** posts to `/auth/signout`, clears the Supabase session, and redirects to `/velaris/login`.
+
+There is no staff registration or password-recovery screen. Accounts are created and recovered in Supabase.
+
+**Payload CMS (`/payload`).** Payload provides its own login, logout, first-user creation, and forgot/reset-password screens. On an empty database, `/payload/create-first-user` creates the first admin; after that, admins create users in the Users collection. Login locks for ten minutes after five failed attempts. Reset email requires `RESEND_API_KEY`.
+
+**Access failures.**
+
+| Request | Result |
+|---|---|
+| Anonymous `GET /velaris` | Redirect to `/velaris/login`. |
+| Anonymous `GET /payload` | Payload login screen. |
+| Anonymous `/ops` | Redirect to `/ops/login`, which is a placeholder. The gate only checks for a `payload-token` cookie. |
+| `/api/operations` without a Supabase session | `401 {"error":"Authentication required"}`. |
+| `/api/cron/jobs` with a wrong bearer token | `401` when `CRON_SECRET` is set. |
+
+### High-Level Application Flow
+
+```mermaid
+flowchart TD
+    Visitor["Public visitor"] --> Site["Public site: / and /fil"]
+    Site --> Pages["Editorial pages"]
+    Site --> Residences["Residence pages"]
+    Site --> Contact["Contact page"]
+    Contact --> Form["Enquiry form"]
+    Form -->|"POST /api/leads"| Leads[("Supabase: leads")]
+    Site -->|"page_view and click events"| Analytics["/api/analytics"]
+    Analytics --> Events[("Supabase: analytics_events")]
+
+    Staff["Staff member"] --> Login["/velaris/login"]
+    Login -->|"Supabase sign-in"| Dashboard["/velaris dashboard"]
+    Dashboard --> Board["Operations board"]
+    Board -->|"/api/operations"| Kanban[("Supabase: kanban cards")]
+
+    Editor["Content editor or admin"] --> Payload["/payload"]
+    Payload --> Content[("Payload: pages, media, users")]
+
+    Ops["/ops"] -.->|"placeholder"| Planned["Sales console: not implemented"]
+```
+
+### Visitor Flows
+
+**Browse the site.**
+
+1. Enter at `/` or `/fil`. The home page runs the landing loader, then reveals the hero.
+2. Use the header (About, Residences, Amenities, Location, News & Events) or the mobile menu. “Book a Viewing” and the sticky CTA open Contact.
+3. On Residences, open one of the twelve unit pages for floor plans, the panorama, and specifications.
+4. Switch locale with EN/FIL; the current path is preserved under `/fil`.
+5. The footer adds Developer and the show-gallery contact details.
+
+**Submit an enquiry.**
+
+1. Open `/contact` from the header CTA, sticky CTA, footer, or a page CTA.
+2. Complete name, email, optional phone, optional residence interest, optional message, and the required consent checkbox.
+3. Submit. The client blocks a missing name, email, or consent. The API also rejects names over 160 characters, emails over 254 characters, and emails without `@`.
+4. On `201`, the form is replaced by a thank-you panel. “Send another enquiry” resets the form.
+5. On a non-OK response, an inline error asks the visitor to try again. Analytics failures are silent.
+
+```mermaid
+sequenceDiagram
+    actor Visitor
+    participant Form as Contact form
+    participant API as POST /api/leads
+    participant DB as Supabase leads
+
+    Visitor->>Form: Name, email, consent, optional fields
+    Form->>Form: Require name, email, consent
+    alt Missing required field
+        Form-->>Visitor: Inline validation message
+    else Valid input
+        Form->>API: JSON payload
+        API->>API: Validate lengths and email contains "@"
+        alt Invalid payload
+            API-->>Form: 400 error
+            Form-->>Visitor: Inline error message
+        else Valid payload
+            API->>DB: Insert lead
+            DB-->>API: Success
+            API-->>Form: 201 success
+            Form-->>Visitor: Thank-you panel
+        end
+    end
+```
+
+### Staff Workspace Flows
+
+**Sign in.**
+
+```mermaid
+sequenceDiagram
+    actor Staff
+    participant Login as /velaris/login
+    participant Auth as Supabase Auth
+    participant Dash as /velaris
+
+    Staff->>Login: Email and password
+    Login->>Auth: signInWithPassword
+    alt Valid credentials
+        Auth-->>Login: Session
+        Login-->>Staff: Redirect to /velaris
+        Staff->>Dash: GET /velaris
+        Dash->>Auth: getUser()
+        Dash-->>Staff: Dashboard
+    else Invalid credentials
+        Auth-->>Login: Error
+        Login-->>Staff: /velaris/login?error=invalid_credentials
+    end
+```
+
+**Use the dashboard.**
+
+- Tabs are client-side and hash-based: `#traffic`, `#audience`, `#conversion`, `#operations`; the default is Overview.
+- The range selector submits `?range=12h`, `24h`, `7d`, or `30d`.
+- Data is read from Supabase on each request: `analytics_events`, `leads`, and `content_pages`.
+- Empty states show “Analytics are connected…”, “Residence interest will appear…”, and “Activity will appear…”.
+
+**Manage the operations board.**
+
+1. Open the Operations tab. The board fetches `GET /api/operations`.
+2. **Create:** enter a title, choose Low/Normal/High, and submit. The card is added to the first column. Titles are capped at 160 characters server-side.
+3. **View:** cards render by column and position with a priority dot.
+4. **Update:** drag a card onto another column. The move is optimistic, then saved with `PATCH`. If saving fails, the UI shows “The card moved visually, but could not be saved.”
+5. **Delete:** open the remove dialog, confirm, and the card is deleted with `DELETE`.
+6. If the board query fails, the workspace asks you to run the operations board migration.
+
+### Content Management Flow
+
+1. Sign in at `/payload`.
+2. Open Pages to create or edit a page. Titles and rich text are localized; drafts autosave; publish when ready.
+3. Upload media in the Media collection. Vercel Blob stores it when `BLOB_READ_WRITE_TOKEN` is set.
+4. Admins manage users, roles, teams, and the active flag in Users.
+5. **Public pages read `src/lib/content.ts` and page files, not Payload.** Saving a page in Payload does not change the website yet.
+
+### Navigation
+
+| Location | Links and behaviour |
+|---|---|
+| Header | About, Residences, Amenities, Location, News & Events, light control, EN/FIL, Book a Viewing. |
+| Mobile menu | The same navigation in a full-screen dialog; Escape or the close button dismisses it. |
+| Footer | About, Residences, Amenities, Location, Developer, News; contact CTA; email, phone, address, hours; back to top. |
+| Sticky CTA | “Book a Private Viewing” after 720px of scroll; hidden on `/contact`. |
+| Dashboard | Overview, Traffic, Audience, Conversion, Operations tabs plus the date-range selector. |
+| Payload | Users, Media, and Pages collections in the admin sidebar after sign-in. |
+
+### Data Operations
+
+| Record | Create | Read | Update | Delete |
+|---|---|---|---|---|
+| Enquiry (`leads`) | Public form | Aggregate count on dashboard | — | — |
+| Analytics event | Public tracker | Dashboard aggregates | — | — |
+| Kanban card | Operations board | Operations board | Drag to another column | Remove dialog |
+| Payload page | `/payload` | `/payload` | Edit and publish/draft | Payload admin |
+| Payload media | `/payload` | `/payload` | Edit metadata | Payload admin |
+| Payload user | Admin only | Own record or admin | Own record or admin | Admin only |
+| Units, reservations, clients, tours | — | — | — | Not implemented |
+
+### Validation and States
+
+**Validation rules.**
+
+- Enquiry: name up to 160 characters and email up to 254 characters with `@` are required; phone, interest, and message are truncated to 40, 160, and 2000 characters.
+- Analytics: event name must be `page_view` or `click`; session ID 16–128 characters; path 1–512 characters.
+- Kanban: title 1–160 characters; priority must be `low`, `normal`, or `high`; a move requires a card, column, and position.
+- Staff login: Supabase rejects invalid credentials; the UI does not reveal which field was wrong.
+
+| Area | Loading | Empty | Success | Failure |
+|---|---|---|---|---|
+| Public pages | Home landing loader | Branded 404 | Page renders | Branded error boundary with Try Again and Return Home |
+| Enquiry form | No submit spinner | Form starts blank | Thank-you panel | Inline validation or request error |
+| Analytics | — | Dashboard empty banners | Counts and charts | Events fail silently |
+| Staff workspace | “Preparing your workspace” loading screen | Empty board columns and activity lists | Dashboard data and saved board changes | Login error; board error banner; no dedicated error boundary |
+| Payload | Payload’s own loading states | Empty collections | Saved documents | Payload’s own field and auth errors |
 
 ## Technology Stack
 
